@@ -1,22 +1,23 @@
-import { Controller, Get, Post, Body, Param } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { ProductsService } from './products.service';
+import { CurrentTenant } from '../auth/decorators/current-tenant.decorator';
 
 @Controller('products')
 export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @Post()
-  create(@Body() createProductDto: any) {
-    return this.productsService.create(createProductDto);
+  create(@CurrentTenant() tenantId: string, @Body() createProductDto: any) {
+    return this.productsService.create(tenantId, createProductDto);
   }
 
   @Get()
-  findAll() {
-    return this.productsService.findAll();
+  findAll(@CurrentTenant() tenantId: string) {
+    return this.productsService.findAll(tenantId);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.productsService.findOne(id);
+  findOne(@CurrentTenant() tenantId: string, @Param('id') id: string) {
+    return this.productsService.findOne(tenantId, id);
   }
 }

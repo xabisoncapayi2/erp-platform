@@ -1,5 +1,6 @@
-import { Controller, Get, Headers, Query } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { DashboardService } from './dashboard.service';
+import { CurrentTenant } from '../auth/decorators/current-tenant.decorator';
 
 @Controller('dashboard')
 export class DashboardController {
@@ -7,7 +8,7 @@ export class DashboardController {
 
   @Get('summary')
   getSummary(
-    @Headers('x-tenant-id') tenantId: string,
+    @CurrentTenant() tenantId: string,
     @Query('role') role: string = 'MANAGER',
   ) {
     return this.dashboardService.getSummary(tenantId, role);

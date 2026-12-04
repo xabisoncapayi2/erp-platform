@@ -6,12 +6,12 @@ export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(...args: any[]) {
-    let tenantId = 'tenant_alpha';
+    let tenantId = '';
     let dto: any = {};
 
     if (args.length === 1 && typeof args[0] === 'object' && args[0] !== null) {
       dto = args[0];
-      tenantId = dto.tenantId || 'tenant_alpha';
+      if (!tenantId) throw new Error('tenantId is required');
     } else if (args.length >= 2) {
       if (typeof args[0] === 'string') {
         tenantId = args[0];

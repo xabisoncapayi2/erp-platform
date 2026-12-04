@@ -35,7 +35,7 @@ export class NotificationsGateway implements OnGatewayConnection, OnGatewayDisco
 
     try {
       const payload = this.jwtService.verify(token, {
-        secret: process.env.JWT_SECRET || 'dev-only-change-me',
+        secret: process.env.JWT_SECRET!,
       });
 
       client.data.tenantId = payload.tenantId;

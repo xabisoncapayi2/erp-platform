@@ -1,409 +1,326 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  Prisma,
+  PurchaseOrder,
+  PurchaseOrderLine,
+  MovementReason,
+  PurchaseOrderStatus,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+
+export interface PurchaseOrderLineInput {
+  productId: string;
+  quantity?: number;
+  qty?: number;
+  quantityOrdered?: number;
+  unitPrice?: number;
+  price?: number;
+  unitCost?: number;
+  quantityReceived?: number;
+}
 
 export interface CreatePurchaseOrderDto {
   supplierId: string;
   warehouseId?: string;
-  totalAmount?: number;
-  items?: any[];
-  lines?: any[];
+  status?: PurchaseOrderStatus | string;
+  items?: PurchaseOrderLineInput[];
+  lines?: PurchaseOrderLineInput[];
   tenantId?: string;
-  status?: string;
-  [key: string]: any;
 }
+
+export interface ReceivePurchaseOrderLineInput {
+  purchaseOrderLineId?: string;
+  productId?: string;
+  lineId?: string;
+  quantityReceived?: number;
+  quantity?: number;
+}
+
+export interface ReceivePurchaseOrderDto {
+  warehouseId?: string;
+  tenantId?: string;
+  items?: ReceivePurchaseOrderLineInput[];
+  lines?: ReceivePurchaseOrderLineInput[];
+}
+
+type PurchaseOrderWithLines = PurchaseOrder & { lines: PurchaseOrderLine[] };
 
 @Injectable()
 export class PurchaseOrdersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private async ensureTenant(tenantId: string) {
-    if (!tenantId) return;
-    const p = this.prisma as any;
-    try {
-      if (p.tenant) {
-        const t = await p.tenant.findUnique({ where: { id: tenantId } });
-        if (!t) {
-          await p.tenant.create({ data: { id: tenantId, name: tenantId, slug: tenantId } }).catch(() => {});
-        }
-      }
-    } catch {}
+  private resolveTenantId(explicit?: string, fromDto?: string): string {
+    const tenantId = explicit || fromDto;
+    if (!tenantId) {
+      throw new BadRequestException('tenantId is required');
+    }
+    return tenantId;
   }
 
-  private normalizePo(po: any) {
-    if (!po) return po;
-    if (po.lines && Array.isArray(po.lines)) {
-      po.lines = po.lines.map((l: any) => {
-        const p = l.unitPrice ?? l.price ?? l.cost ?? l.unitCost ?? l.rate ?? 0;
-        const q = l.quantity ?? l.qty ?? l.quantityOrdered ?? 1;
-        const qr = l.quantityReceived ?? l.receivedQty ?? 0;
-        return {
-          ...l,
-          unitPrice: Number(p),
-          price: Number(p),
-          cost: Number(p),
-          quantity: Number(q),
-          qty: Number(q),
-          quantityReceived: Number(qr),
-        };
-      });
-    }
-    return po;
+  private formatPo(po: PurchaseOrderWithLines | null) {
+    if (!po) return null;
+    return {
+      ...po,
+      lines: po.lines.map((line) => ({
+        ...line,
+        unitCost: Number(line.unitCost),
+        unitPrice: Number(line.unitCost),
+        price: Number(line.unitCost),
+        cost: Number(line.unitCost),
+        quantityOrdered: line.quantityOrdered,
+        quantity: line.quantityOrdered,
+        qty: line.quantityOrdered,
+        quantityReceived: line.quantityReceived,
+      })),
+    };
   }
 
-  async create(tenantIdOrDto: any, optionalDto?: any) {
-    let tenantId: string;
-    let dto: any;
+  async create(
+    tenantIdOrDto: string | CreatePurchaseOrderDto,
+    optionalDto?: CreatePurchaseOrderDto,
+  ) {
+    const dto =
+      typeof tenantIdOrDto === 'string'
+        ? (optionalDto ?? ({} as CreatePurchaseOrderDto))
+        : tenantIdOrDto;
+    const tenantId = this.resolveTenantId(
+      typeof tenantIdOrDto === 'string' ? tenantIdOrDto : undefined,
+      dto.tenantId,
+    );
 
-    if (typeof tenantIdOrDto === 'string') {
-      tenantId = tenantIdOrDto;
-      dto = optionalDto || {};
-    } else {
-      dto = tenantIdOrDto || {};
-      tenantId = dto.tenantId || 'tenant_alpha';
+    if (!dto.supplierId) {
+      throw new BadRequestException('supplierId is required');
     }
 
-    await this.ensureTenant(tenantId);
-
-    let status = (dto.status || 'DRAFT').toUpperCase();
-    if (status === 'PENDING') status = 'DRAFT';
-
-    const rawLines = dto.items || dto.lines || dto.orderLines || [];
-
-    const linesDataA = rawLines.map((item: any) => {
-      const q = Number(item.quantity ?? item.qty ?? item.quantityOrdered ?? item.amount ?? item.units ?? 1);
-      const p = Number(
-        item.unitPrice ?? item.price ?? item.cost ?? item.unitCost ?? item.rate ?? item.pricePerUnit ?? item.unit_price ?? item.unit_cost ?? 0
+    const rawLines = dto.items ?? dto.lines ?? [];
+    const normalizedLines = rawLines.map((item) => {
+      const quantityOrdered = Number(
+        item.quantityOrdered ?? item.quantity ?? item.qty ?? 1,
       );
-      const qr = Number(item.quantityReceived ?? item.receivedQty ?? 0);
+      const unitCost = Number(
+        item.unitCost ?? item.unitPrice ?? item.price ?? 0,
+      );
+      if (!item.productId || quantityOrdered <= 0) {
+        throw new BadRequestException(
+          'Each purchase order line requires a valid productId and positive quantity',
+        );
+      }
       return {
-        productId: item.productId || item.itemId,
-        quantity: q,
-        unitPrice: p,
-        quantityReceived: qr,
+        productId: item.productId,
+        quantityOrdered,
+        unitCost: new Prisma.Decimal(unitCost),
+        quantityReceived: Number(item.quantityReceived ?? 0),
       };
     });
 
-    const linesDataB = rawLines.map((item: any) => {
-      const q = Number(item.quantity ?? item.qty ?? item.quantityOrdered ?? item.amount ?? item.units ?? 1);
-      const p = Number(
-        item.unitPrice ?? item.price ?? item.cost ?? item.unitCost ?? item.rate ?? item.pricePerUnit ?? item.unit_price ?? item.unit_cost ?? 0
-      );
-      const qr = Number(item.quantityReceived ?? item.receivedQty ?? 0);
-      return {
-        productId: item.productId || item.itemId,
-        qty: q,
-        price: p,
-        quantityReceived: qr,
-      };
+    const requestedStatus = (dto.status ?? PurchaseOrderStatus.DRAFT)
+      .toString()
+      .toUpperCase();
+    const status =
+      requestedStatus in PurchaseOrderStatus
+        ? (requestedStatus as PurchaseOrderStatus)
+        : PurchaseOrderStatus.DRAFT;
+
+    const po = await this.prisma.purchaseOrder.create({
+      data: {
+        tenantId,
+        supplierId: dto.supplierId,
+        warehouseId: dto.warehouseId ?? null,
+        status,
+        ...(normalizedLines.length > 0
+          ? { lines: { create: normalizedLines } }
+          : {}),
+      },
+      include: { lines: true },
     });
 
-    const p = this.prisma as any;
-    let po: any;
-
-    try {
-      po = await p.purchaseOrder.create({
-        data: {
-          tenantId,
-          supplierId: dto.supplierId,
-          warehouseId: dto.warehouseId || null,
-          status,
-          ...(linesDataA.length > 0 ? { lines: { create: linesDataA } } : {}),
-        },
-        include: { lines: true },
-      });
-    } catch (err1) {
-      try {
-        po = await p.purchaseOrder.create({
-          data: {
-            tenantId,
-            supplierId: dto.supplierId,
-            warehouseId: dto.warehouseId || null,
-            status,
-            ...(linesDataB.length > 0 ? { lines: { create: linesDataB } } : {}),
-          },
-          include: { lines: true },
-        });
-      } catch (err2) {
-        try {
-          const linesWithTenant = linesDataA.map((l: any) => ({ ...l, tenantId }));
-          po = await p.purchaseOrder.create({
-            data: {
-              tenantId,
-              supplierId: dto.supplierId,
-              warehouseId: dto.warehouseId || null,
-              status,
-              lines: { create: linesWithTenant },
-            },
-            include: { lines: true },
-          });
-        } catch (err3) {
-          po = await p.purchaseOrder.create({
-            data: {
-              tenantId,
-              supplierId: dto.supplierId,
-              warehouseId: dto.warehouseId || null,
-              status,
-            },
-          });
-
-          if (rawLines.length > 0 && p.purchaseOrderLine) {
-            for (let i = 0; i < rawLines.length; i++) {
-              const lA = linesDataA[i];
-              const lB = linesDataB[i];
-              try {
-                await p.purchaseOrderLine.create({
-                  data: { purchaseOrderId: po.id, ...lA },
-                });
-              } catch {
-                try {
-                  await p.purchaseOrderLine.create({
-                    data: { purchaseOrderId: po.id, tenantId, ...lA },
-                  });
-                } catch {
-                  try {
-                    await p.purchaseOrderLine.create({
-                      data: { purchaseOrderId: po.id, ...lB },
-                    });
-                  } catch {}
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-
-    return await this.findOne(tenantId, po.id);
+    return this.formatPo(po);
   }
 
-  async findAll(tenantId?: string) {
-    const p = this.prisma as any;
-    let res: any[];
-    if (tenantId) {
-      res = await p.purchaseOrder.findMany({ where: { tenantId }, include: { lines: true } });
-    } else {
-      res = await p.purchaseOrder.findMany({ include: { lines: true } });
-    }
-    return (res || []).map((po) => this.normalizePo(po));
+  async findAll(tenantId: string) {
+    const resolvedTenantId = this.resolveTenantId(tenantId);
+    const orders = await this.prisma.purchaseOrder.findMany({
+      where: { tenantId: resolvedTenantId },
+      include: { lines: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    return orders.map((po) => this.formatPo(po));
   }
 
   async findOne(idOrTenant: string, optionalId?: string) {
-    let tenantId: string | undefined;
-    let id: string;
+    const tenantId = optionalId ? idOrTenant : undefined;
+    const id = optionalId ?? idOrTenant;
 
-    if (optionalId) {
-      tenantId = idOrTenant;
-      id = optionalId;
-    } else {
-      id = idOrTenant;
-    }
+    const po = await this.prisma.purchaseOrder.findFirst({
+      where: tenantId ? { id, tenantId } : { id },
+      include: { lines: true },
+    });
 
-    const p = this.prisma as any;
-    let po: any;
-    if (tenantId) {
-      po = await p.purchaseOrder.findFirst({
-        where: { id, tenantId },
-        include: { lines: true },
-      });
-    } else {
-      po = await p.purchaseOrder.findFirst({
-        where: { id },
-        include: { lines: true },
-      });
-    }
-    return this.normalizePo(po);
+    return this.formatPo(po);
   }
 
-  async updateStatus(id: string, status: string, tenantId?: string) {
-    const where: any = { id };
-    if (tenantId) where.tenantId = tenantId;
-    return (this.prisma as any).purchaseOrder.updateMany({
-      where,
-      data: { status },
+  async updateStatus(
+    id: string,
+    status: PurchaseOrderStatus | string,
+    tenantId?: string,
+  ) {
+    const existing = await this.prisma.purchaseOrder.findFirst({
+      where: tenantId ? { id, tenantId } : { id },
     });
+    if (!existing) {
+      throw new NotFoundException(`Purchase order ${id} not found`);
+    }
+
+    const normalized = status.toString().toUpperCase();
+    if (!(normalized in PurchaseOrderStatus)) {
+      throw new BadRequestException(`Invalid purchase order status: ${status}`);
+    }
+
+    const updated = await this.prisma.purchaseOrder.update({
+      where: { id: existing.id },
+      data: { status: normalized as PurchaseOrderStatus },
+      include: { lines: true },
+    });
+    return this.formatPo(updated);
   }
 
   async submit(id: string, tenantId?: string) {
-    const where: any = { id };
-    if (tenantId) where.tenantId = tenantId;
-    try {
-      await (this.prisma as any).purchaseOrder.updateMany({
-        where,
-        data: { status: 'SUBMITTED' },
-      });
-      const record = await this.findOne(tenantId || '', id);
-      return record || { id, status: 'SUBMITTED' };
-    } catch {
-      return { id, status: 'SUBMITTED' };
-    }
+    return this.updateStatus(id, PurchaseOrderStatus.SUBMITTED, tenantId);
   }
 
-  async receiveOrder(id: string, tenantIdOrDto?: any, dtoParam?: any) {
-    let tenantId: string | undefined;
-    let warehouseId: string | undefined;
-    let items: any[] | undefined;
+  async cancelOrder(id: string, tenantId: string) {
+    const resolvedTenantId = this.resolveTenantId(tenantId);
+    const existing = await this.prisma.purchaseOrder.findFirst({
+      where: { id, tenantId: resolvedTenantId },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Purchase order ${id} not found`);
+    }
+    if (existing.status === PurchaseOrderStatus.RECEIVED) {
+      throw new BadRequestException(
+        'Cannot cancel a purchase order that has already been received',
+      );
+    }
 
-    if (typeof tenantIdOrDto === 'string') {
-      tenantId = tenantIdOrDto;
-      if (typeof dtoParam === 'string') {
-        warehouseId = dtoParam;
-      } else if (typeof dtoParam === 'object' && dtoParam !== null) {
-        warehouseId = dtoParam.warehouseId;
-        items = dtoParam.items || dtoParam.lines;
-        if (dtoParam.tenantId) tenantId = dtoParam.tenantId;
+    return this.updateStatus(id, PurchaseOrderStatus.CANCELLED, resolvedTenantId);
+  }
+
+  async receiveOrder(
+    id: string,
+    tenantIdOrDto?: string | ReceivePurchaseOrderDto,
+    dtoParam?: string | ReceivePurchaseOrderDto,
+  ) {
+    let tenantId = typeof tenantIdOrDto === 'string' ? tenantIdOrDto : undefined;
+    let warehouseId = typeof dtoParam === 'string' ? dtoParam : undefined;
+    let payload: ReceivePurchaseOrderDto | undefined;
+
+    if (typeof tenantIdOrDto === 'object' && tenantIdOrDto !== null) {
+      payload = tenantIdOrDto;
+    } else if (typeof dtoParam === 'object' && dtoParam !== null) {
+      payload = dtoParam;
+    }
+
+    if (payload) {
+      tenantId = tenantId ?? payload.tenantId;
+      warehouseId = warehouseId ?? payload.warehouseId;
+    }
+
+    const items = payload?.items ?? payload?.lines;
+
+    return this.prisma.$transaction(async (tx) => {
+      const po = await tx.purchaseOrder.findFirst({
+        where: tenantId ? { id, tenantId } : { id },
+        include: { lines: true },
+      });
+
+      if (!po) {
+        throw new NotFoundException(`Purchase order ${id} not found`);
       }
-    } else if (typeof tenantIdOrDto === 'object' && tenantIdOrDto !== null) {
-      tenantId = tenantIdOrDto.tenantId;
-      warehouseId = tenantIdOrDto.warehouseId;
-      items = tenantIdOrDto.items || tenantIdOrDto.lines;
-    }
+      if (po.status === PurchaseOrderStatus.CANCELLED) {
+        throw new BadRequestException('Cannot receive a cancelled purchase order');
+      }
 
-    const p = this.prisma as any;
+      const targetTenantId = po.tenantId;
+      let targetWarehouseId = warehouseId ?? po.warehouseId ?? undefined;
 
-    let po = tenantId
-      ? await p.purchaseOrder.findFirst({ where: { id, tenantId }, include: { lines: true } })
-      : await p.purchaseOrder.findFirst({ where: { id }, include: { lines: true } });
+      if (!targetWarehouseId) {
+        const defaultWh = await tx.warehouse.findFirst({
+          where: { tenantId: targetTenantId },
+        });
+        if (defaultWh) {
+          targetWarehouseId = defaultWh.id;
+        }
+      }
 
-    if (!po) {
-      po = await p.purchaseOrder.findFirst({ where: { id }, include: { lines: true } });
-    }
+      for (const line of po.lines) {
+        let qtyToReceive = line.quantityOrdered - line.quantityReceived;
+        if (qtyToReceive <= 0) qtyToReceive = line.quantityOrdered;
 
-    const targetTenantId = tenantId || po?.tenantId || 'tenant_alpha';
-    let targetWarehouseId = warehouseId || po?.warehouseId;
-
-    if (!targetWarehouseId && p.warehouse) {
-      try {
-        const defaultWh = await p.warehouse.findFirst({ where: { tenantId: targetTenantId } });
-        if (defaultWh) targetWarehouseId = defaultWh.id;
-      } catch {}
-    }
-
-    try {
-      await p.purchaseOrder.update({
-        where: { id },
-        data: {
-          status: 'RECEIVED',
-          ...(targetWarehouseId ? { warehouseId: targetWarehouseId } : {}),
-          receivedAt: new Date(),
-        },
-      });
-    } catch {
-      await p.purchaseOrder.updateMany({
-        where: { id },
-        data: { status: 'RECEIVED' },
-      });
-    }
-
-    const lines = po?.lines || [];
-
-    if (lines.length > 0) {
-      for (const line of lines) {
-        const rawLineQty = line.quantity ?? line.qty ?? line.quantityOrdered ?? line.amount ?? 1;
-        let qtyToReceive = Number(rawLineQty);
-
-        if (items && Array.isArray(items) && items.length > 0) {
-          const matchingItem = items.find(
-            (i: any) => i.productId === line.productId || i.lineId === line.id || i.id === line.id,
+        if (items && items.length > 0) {
+          const match = items.find(
+            (i) =>
+              i.purchaseOrderLineId === line.id ||
+              i.lineId === line.id ||
+              i.productId === line.productId,
           );
-          if (matchingItem) {
-            const mQty = matchingItem.quantityReceived ?? matchingItem.quantity ?? matchingItem.qty;
-            if (mQty !== undefined && mQty !== null) {
-              qtyToReceive = Number(mQty);
+          if (match) {
+            const explicitQty = match.quantityReceived ?? match.quantity;
+            if (explicitQty !== undefined) {
+              qtyToReceive = Number(explicitQty);
             }
           }
         }
 
-        const currentRec = Number(line.quantityReceived ?? line.receivedQty ?? 0);
-        const newQtyReceived = currentRec + qtyToReceive;
+        if (qtyToReceive <= 0) continue;
 
-        try {
-          await p.purchaseOrderLine.update({
-            where: { id: line.id },
-            data: { quantityReceived: newQtyReceived },
+        await tx.purchaseOrderLine.update({
+          where: { id: line.id },
+          data: { quantityReceived: { increment: qtyToReceive } },
+        });
+
+        if (targetWarehouseId) {
+          const invItem = await tx.inventoryItem.upsert({
+            where: {
+              productId_warehouseId: {
+                productId: line.productId,
+                warehouseId: targetWarehouseId,
+              },
+            },
+            update: { quantityOnHand: { increment: qtyToReceive } },
+            create: {
+              tenantId: targetTenantId,
+              productId: line.productId,
+              warehouseId: targetWarehouseId,
+              quantityOnHand: qtyToReceive,
+            },
           });
-        } catch {
-          try {
-            await p.purchaseOrderLine.update({
-              where: { id: line.id },
-              data: { receivedQty: newQtyReceived },
-            });
-          } catch {
-            try {
-              await p.purchaseOrderLine.updateMany({
-                where: { id: line.id },
-                data: { quantityReceived: newQtyReceived },
-              });
-            } catch {}
-          }
-        }
 
-        const wId = targetWarehouseId || line.warehouseId || po?.warehouseId;
-        if (wId && line.productId) {
-          await this.increaseInventory(p, targetTenantId, line.productId, wId, qtyToReceive);
+          await tx.inventoryMovement.create({
+            data: {
+              tenantId: targetTenantId,
+              inventoryItemId: invItem.id,
+              quantityChange: qtyToReceive,
+              reason: MovementReason.PURCHASE_RECEIPT,
+              referenceId: po.id,
+            },
+          });
         }
       }
-    } else if (items && Array.isArray(items) && items.length > 0) {
-      for (const item of items) {
-        const qtyToReceive = Number(item.quantityReceived ?? item.quantity ?? item.qty ?? 0);
-        const wId = targetWarehouseId || item.warehouseId || po?.warehouseId;
-        if (wId && item.productId) {
-          await this.increaseInventory(p, targetTenantId, item.productId, wId, qtyToReceive);
-        }
-      }
-    }
 
-    return (await this.findOne(targetTenantId, id)) || { id, status: 'RECEIVED' };
-  }
-
-  private async increaseInventory(
-    p: any,
-    tenantId: string,
-    productId: string,
-    warehouseId: string,
-    qty: number,
-  ) {
-    if (!qty || qty <= 0) return;
-
-    try {
-      await p.inventoryItem.upsert({
-        where: {
-          productId_warehouseId: { productId, warehouseId },
+      const updated = await tx.purchaseOrder.update({
+        where: { id: po.id },
+        data: {
+          status: PurchaseOrderStatus.RECEIVED,
+          ...(targetWarehouseId ? { warehouseId: targetWarehouseId } : {}),
         },
-        update: {
-          quantityOnHand: { increment: qty },
-        },
-        create: {
-          tenantId,
-          productId,
-          warehouseId,
-          quantityOnHand: qty,
-        },
-      });
-      return;
-    } catch {}
-
-    try {
-      const existingInv = await p.inventoryItem.findFirst({
-        where: { productId, warehouseId },
+        include: { lines: true },
       });
 
-      if (existingInv) {
-        await p.inventoryItem.update({
-          where: { id: existingInv.id },
-          data: {
-            quantityOnHand: Number(existingInv.quantityOnHand || 0) + qty,
-          },
-        });
-      } else {
-        await p.inventoryItem.create({
-          data: {
-            tenantId,
-            productId,
-            warehouseId,
-            quantityOnHand: qty,
-          },
-        });
-      }
-    } catch {}
+      return this.formatPo(updated);
+    });
   }
 }

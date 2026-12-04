@@ -2,13 +2,13 @@ import {
   Body,
   Controller,
   Get,
-  Headers,
   HttpCode,
   HttpStatus,
   Post,
 } from '@nestjs/common';
 import { GeneralLedgerService } from './general-ledger.service';
 import { CreateGlEntryDto } from './dto/create-gl-entry.dto';
+import { CurrentTenant } from '../auth/decorators/current-tenant.decorator';
 
 @Controller('general-ledger')
 export class GeneralLedgerController {
@@ -17,14 +17,14 @@ export class GeneralLedgerController {
   @Post('entries')
   @HttpCode(HttpStatus.CREATED)
   async createEntry(
-    @Headers('x-tenant-id') tenantId: string,
+    @CurrentTenant() tenantId: string,
     @Body() dto: CreateGlEntryDto,
   ) {
     return this.glService.createEntry(tenantId, dto);
   }
 
   @Get('trial-balance')
-  async getTrialBalance(@Headers('x-tenant-id') tenantId: string) {
+  async getTrialBalance(@CurrentTenant() tenantId: string) {
     return this.glService.getTrialBalance(tenantId);
   }
 }

@@ -37,7 +37,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       const token = rawToken.replace(/^Bearer\s+/i, '');
       const payload = await this.jwtService.verifyAsync(token, {
-        secret: process.env.JWT_SECRET || 'secret',
+        secret: process.env.JWT_SECRET!,
       });
 
       if (!payload || !payload.tenantId) {

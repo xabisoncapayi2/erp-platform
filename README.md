@@ -17,7 +17,7 @@ A full-stack, multi-tenant ERP platform engineered with **Next.js 14**, **NestJS
 - **Multi-Tenant Data Isolation:** Scopes users, inventory, accounting entries, and HR records by `tenantId` with JWT-based authentication and role claims.
 - **15+ Integrated Domain Modules:** Covers Products, Multi-Warehouse Inventory & Stock Transfers, Suppliers, Purchase Orders, Sales Orders, Supplier Invoices, Double-Entry General Ledger (Trial Balance), Payroll & HR, Approvals, Audit Logs, and Analytics.
 - **Event-Driven & Real-Time Ready:** Uses RabbitMQ for asynchronous messaging, Redis for caching, and WebSocket gateways for live workspace notifications.
-- **End-to-End Type Safety:** Shared TypeScript workflows across the React/Next.js frontend and modular NestJS REST API.
+- **End-to-End Type Safety:** Aligned TypeScript domain models across the React/Next.js frontend and modular NestJS REST API.
 
 ---
 
@@ -113,3 +113,9 @@ The database seed script creates a pre-populated South African demo tenant (**Ac
 ## License
 
 Distributed under the [MIT License](LICENSE).
+
+## Known Limitations & Roadmap
+
+- **Redis & RabbitMQ Scope:** Redis is currently wired for real-time WebSocket pub/sub broadcasting rather than read-through query caching. RabbitMQ event publishing is active with a consumer worker scaffold ready for asynchronous background jobs.
+- **Approval Threshold Routing:** Role-based polymorphic approvals (with self-approval prevention) are implemented and unit-tested; automated monetary-threshold routing rules for purchase orders are planned next.
+- **Monorepo Packages:** Frontend and backend share TypeScript domain contracts by convention rather than an extracted workspace `packages/shared` library.

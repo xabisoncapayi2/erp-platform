@@ -7,7 +7,7 @@ import { NotificationsGateway } from './notifications.gateway';
 @Module({
   imports: [
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'dev-only-change-me',
+      secret: process.env.JWT_SECRET!,
     }),
   ],
   controllers: [NotificationsController],

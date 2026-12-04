@@ -36,7 +36,7 @@ export class SuppliersService {
       dto = optionalDto || {};
     } else {
       dto = tenantIdOrDto || {};
-      tenantId = dto.tenantId || 'tenant_alpha';
+      if (!tenantId) throw new Error('tenantId is required');
     }
 
     await this.ensureTenant(tenantId);

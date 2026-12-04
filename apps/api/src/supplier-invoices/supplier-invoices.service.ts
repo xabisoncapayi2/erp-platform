@@ -14,7 +14,7 @@ export class SupplierInvoicesService {
       dto = optionalDto || {};
     } else {
       dto = tenantIdOrDto || {};
-      tenantId = dto.tenantId || 'tenant_alpha';
+      if (!tenantId) throw new Error('tenantId is required');
     }
 
     const p = this.prisma as any;
