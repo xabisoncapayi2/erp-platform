@@ -1,4 +1,4 @@
-name: Build & Typecheck
+name: CI — Build, Typecheck & E2E Tests
 
 on:
   push:
@@ -7,35 +7,52 @@ on:
     branches: [main]
 
 jobs:
-  build-api:
-    name: Build NestJS API
+  build-and-test:
+    name: Build & Test (API + Web)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/api
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
-      - env:
-          DATABASE_URL: postgresql://postgres:postgres_password@localhost:5432/erp_platform?schema=public
-        run: npx prisma generate
-      - run: npm run build
 
-  build-web:
-    name: Build Next.js Frontend
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: erp_user
+          POSTGRES_PASSWORD: erp_password
+          POSTGRES_DB: erp_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U erp_user -d erp_db"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      DATABASE_URL: postgresql://erp_user:erp_password@localhost:5432/erp_db?schema=public
+      JWT_SECRET: ci-test-jwt-secret-key-2026
+      NODE_ENV: test
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
-      - env:
-          NEXT_PUBLIC_API_URL: http://localhost:3001
-        run: npm run build
+
+      - name: Install, Build & Test API (Unit + E2E)
+        working-directory: apps/api
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npx prisma generate
+          npx prisma migrate deploy
+          npm run build
+          npm test
+          npm run test:e2e
+
+      - name: Install & Build Web Dashboard
+        if: hashFiles('apps/web/package.json') != ''
+        working-directory: apps/web
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
